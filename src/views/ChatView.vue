@@ -34,6 +34,28 @@
           <div class="bubble ai-bubble">
             <strong>AI 助手</strong>
             <div class="pre-line">{{ message.answer }}</div>
+            <div v-if="message.references && message.references.length" class="reference-list">
+              <div class="reference-title">引用来源</div>
+              <div
+                v-for="(reference, index) in message.references"
+                :key="`${message.localId || message.id || 'message'}-${index}`"
+                class="reference-item"
+              >
+                <div class="reference-head">
+                  <span class="reference-index">{{ index + 1 }}</span>
+                  <span class="reference-name">{{ reference.title || reference.source || '资料片段' }}</span>
+                  <span v-if="reference.score !== null && reference.score !== undefined" class="reference-score">
+                    {{ formatScore(reference.score) }}
+                  </span>
+                </div>
+                <div v-if="reference.source && reference.source !== reference.title" class="reference-source">
+                  {{ reference.source }}
+                </div>
+                <div v-if="reference.content" class="reference-content">
+                  {{ reference.content }}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </el-scrollbar>
@@ -59,7 +81,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getConversation, getHistory, sendChat } from '../api/chat'
+import { getConversation, getHistory, streamChat } from '../api/chat'
 import { useChatStore } from '../store/chat'
 
 const store = useChatStore()
@@ -89,23 +111,64 @@ async function send() {
     return
   }
   loading.value = true
+  const messageIndex = store.messages.length
+  store.messages.push({
+    localId: Date.now(),
+    question: content,
+    answer: '',
+    conversationId: store.conversationId
+  })
+  question.value = ''
+  await scrollToBottom()
+
+  const appendAnswer = chunk => {
+    const message = store.messages[messageIndex]
+    if (message) {
+      message.answer = `${message.answer || ''}${chunk}`
+    }
+  }
+
+  const updateCurrentMessage = data => {
+    const message = store.messages[messageIndex]
+    if (message) {
+      message.id = data.messageId
+      message.conversationId = data.conversationId
+      message.references = data.references || []
+    }
+  }
+
+  const currentAnswer = () => store.messages[messageIndex]?.answer || ''
+
   try {
-    const data = await sendChat({
+    let streamEnded = false
+    await streamChat({
       userId: store.userId,
       question: content,
       conversationId: store.conversationId
+    }, {
+      onMessage: chunk => {
+        appendAnswer(chunk)
+        scrollToBottom()
+      },
+      onEnd: data => {
+        streamEnded = true
+        loading.value = false
+        store.setConversationId(data.conversationId)
+        updateCurrentMessage(data)
+      },
+      onError: data => {
+        ElMessage.error(data.message || 'AI 服务暂时不可用，请稍后重试。')
+      }
     })
-    store.setConversationId(data.conversationId)
-    store.messages.push({
-      localId: Date.now(),
-      question: content,
-      answer: data.answer,
-      id: data.messageId,
-      conversationId: data.conversationId
-    })
-    question.value = ''
+    if (!streamEnded && !currentAnswer()) {
+      appendAnswer('AI 服务暂时不可用，请稍后重试。')
+    }
     await refreshHistory()
     await scrollToBottom()
+  } catch (error) {
+    if (!currentAnswer()) {
+      appendAnswer(error.message || 'AI 服务暂时不可用，请稍后重试。')
+    }
   } finally {
     loading.value = false
   }
@@ -129,6 +192,12 @@ async function scrollToBottom() {
 
 function formatTime(value) {
   return value ? value.replace('T', ' ').slice(0, 16) : ''
+}
+
+function formatScore(value) {
+  const score = Number(value)
+  if (Number.isNaN(score)) return ''
+  return score <= 1 ? `${Math.round(score * 100)}%` : score.toFixed(2)
 }
 
 onMounted(async () => {
@@ -236,6 +305,83 @@ onMounted(async () => {
   align-self: flex-start;
   background: #f3f6fa;
   border: 1px solid #e5e7eb;
+}
+
+.reference-list {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #dbe3ef;
+}
+
+.reference-title {
+  margin-bottom: 8px;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.reference-item {
+  padding: 10px;
+  border: 1px solid #dde6f2;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.reference-item + .reference-item {
+  margin-top: 8px;
+}
+
+.reference-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.reference-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: #2563eb;
+  background: #eff6ff;
+  font-size: 12px;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+
+.reference-name {
+  color: #1f2937;
+  font-size: 13px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reference-score {
+  margin-left: auto;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.reference-source {
+  margin-top: 6px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.reference-content {
+  margin-top: 6px;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.6;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .input-area {
