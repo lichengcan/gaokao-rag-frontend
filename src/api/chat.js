@@ -6,26 +6,26 @@ export function sendChat(data) {
 
 export async function streamChat(data, handlers = {}) {
   const controller = new AbortController()
-  const signal = handlers.signal || controller.signal
-  const response = await fetch('/api/chat/stream', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream'
-    },
-    body: JSON.stringify(data),
-    signal
-  })
-
-  if (!response.ok || !response.body) {
-    throw new Error('服务暂时不可用')
+  if (handlers.signal) {
+    handlers.signal.addEventListener('abort', () => controller.abort(), { once: true })
   }
 
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder('utf-8')
-  let buffer = ''
-  let endPayload = null
+  let reader = null
+  let hasFirstMessage = false
   let finished = false
+  let endPayload = null
+  let buffer = ''
+
+  const firstTokenTimer = setTimeout(() => {
+    if (!hasFirstMessage) {
+      handlers.onStatus?.('检索和生成耗时较长，仍在等待首段回答...')
+    }
+  }, handlers.firstTokenTimeoutMs || 12000)
+
+  const totalTimer = setTimeout(() => {
+    handlers.onTimeout?.()
+    controller.abort()
+  }, handlers.totalTimeoutMs || 70000)
 
   const parsePayload = text => {
     try {
@@ -53,6 +53,7 @@ export async function streamChat(data, handlers = {}) {
 
     const payload = parsePayload(dataLines.join('\n'))
     if (eventName === 'message') {
+      hasFirstMessage = true
       handlers.onMessage?.(payload.content || '')
       return
     }
@@ -66,11 +67,30 @@ export async function streamChat(data, handlers = {}) {
     if (eventName === 'error') {
       finished = true
       handlers.onError?.(payload)
-      throw new Error(payload.message || 'AI 服务暂时不可用，请稍后重试。')
+      const error = new Error(payload.message || 'AI 服务暂时不可用，请稍后重试。')
+      error.code = payload.code || 'STREAM_ERROR'
+      throw error
     }
   }
 
   try {
+    const response = await fetch('/api/chat/stream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream'
+      },
+      body: JSON.stringify(data),
+      signal: controller.signal
+    })
+
+    if (!response.ok || !response.body) {
+      throw new Error('服务暂时不可用')
+    }
+
+    reader = response.body.getReader()
+    const decoder = new TextDecoder('utf-8')
+
     while (!finished) {
       const { done, value } = await reader.read()
       if (done) break
@@ -86,11 +106,16 @@ export async function streamChat(data, handlers = {}) {
       dispatchEvent(buffer)
     }
   } catch (error) {
+    if (error.name === 'AbortError' && !finished) {
+      throw new Error('回答超时或已取消，请稍后重试。')
+    }
     if (!finished || error.name !== 'AbortError') {
       throw error
     }
   } finally {
-    reader.releaseLock()
+    clearTimeout(firstTokenTimer)
+    clearTimeout(totalTimer)
+    reader?.releaseLock()
   }
 
   return endPayload

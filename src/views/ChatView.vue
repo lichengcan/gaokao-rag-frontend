@@ -21,6 +21,32 @@
     </aside>
 
     <section class="chat-main">
+      <div class="chat-toolbar">
+        <div class="health-pill" :class="healthStatus.available ? 'up' : 'down'">
+          <span class="dot" />
+          <span>{{ healthStatus.message }}</span>
+          <span v-if="healthStatus.latencyMs">({{ healthStatus.latencyMs }}ms)</span>
+        </div>
+        <el-button size="small" text @click="profileOpen = !profileOpen">
+          {{ profileOpen ? '收起画像' : '考生画像' }}
+        </el-button>
+      </div>
+
+      <div v-if="profileOpen" class="profile-panel">
+        <el-input v-model="profileForm.province" placeholder="省份，如 广东" clearable />
+        <el-select v-model="profileForm.subjectType" placeholder="科类" clearable>
+          <el-option label="物理类" value="物理类" />
+          <el-option label="历史类" value="历史类" />
+          <el-option label="理科" value="理科" />
+          <el-option label="文科" value="文科" />
+          <el-option label="综合改革" value="综合改革" />
+        </el-select>
+        <el-input-number v-model="profileForm.score" :min="0" :max="750" placeholder="分数" />
+        <el-input-number v-model="profileForm.rank" :min="1" :max="9999999" placeholder="位次" />
+        <el-input v-model="profileForm.preferences" placeholder="城市/专业/院校偏好" clearable />
+        <el-button type="primary" @click="saveProfile">保存</el-button>
+      </div>
+
       <el-scrollbar ref="scrollbarRef" class="message-area">
         <div v-if="!store.messages.length" class="welcome">
           <h2>高考知识库问答助手</h2>
@@ -33,32 +59,41 @@
           </div>
           <div class="bubble ai-bubble">
             <strong>AI 助手</strong>
-            <div class="pre-line">{{ message.answer }}</div>
-            <div v-if="message.references && message.references.length" class="reference-list">
-              <div class="reference-title">引用来源</div>
-              <div
-                v-for="(reference, index) in message.references"
-                :key="`${message.localId || message.id || 'message'}-${index}`"
-                class="reference-item"
-              >
-                <div class="reference-head">
-                  <span class="reference-index">{{ index + 1 }}</span>
-                  <span class="reference-name">{{ reference.title || reference.source || '资料片段' }}</span>
-                  <span v-if="reference.score !== null && reference.score !== undefined" class="reference-score">
-                    {{ formatScore(reference.score) }}
-                  </span>
-                </div>
-                <div v-if="reference.source && reference.source !== reference.title" class="reference-source">
-                  {{ reference.source }}
-                </div>
-                <div v-if="reference.content" class="reference-content">
-                  {{ reference.content }}
-                </div>
-              </div>
+            <div v-if="message.answer" class="markdown-body" v-html="renderMarkdown(message.answer)" />
+            <div v-else class="thinking">
+              <span>{{ message.statusText || '正在检索知识库' }}</span>
+              <span class="typing-dot" />
+              <span class="typing-dot" />
+              <span class="typing-dot" />
             </div>
+            <el-collapse v-if="message.references && message.references.length" class="reference-list">
+              <el-collapse-item :title="`引用来源（${message.references.length}）`" name="references">
+                <div
+                  v-for="(reference, index) in message.references"
+                  :key="`${message.localId || message.id || 'message'}-${index}`"
+                  class="reference-item"
+                >
+                  <div class="reference-head">
+                    <span class="reference-index">{{ index + 1 }}</span>
+                    <span class="reference-name">{{ reference.title || reference.source || '资料片段' }}</span>
+                    <span v-if="reference.score !== null && reference.score !== undefined" class="reference-score">
+                      {{ formatScore(reference.score) }}
+                    </span>
+                  </div>
+                  <div v-if="reference.source && reference.source !== reference.title" class="reference-source">
+                    {{ reference.source }}
+                  </div>
+                  <div v-if="reference.content" class="reference-content">
+                    {{ reference.content }}
+                  </div>
+                </div>
+              </el-collapse-item>
+            </el-collapse>
           </div>
         </div>
       </el-scrollbar>
+
+      <div v-if="statusText" class="stream-status">{{ statusText }}</div>
 
       <div class="input-area">
         <el-input
@@ -71,6 +106,7 @@
         />
         <div class="input-actions">
           <el-button @click="question = ''">清空</el-button>
+          <el-button v-if="loading" @click="cancelStream">取消</el-button>
           <el-button type="primary" :loading="loading" @click="send">发送</el-button>
         </div>
       </div>
@@ -79,16 +115,33 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getConversation, getHistory, streamChat } from '../api/chat'
+import { getDifyHealth } from '../api/health'
 import { useChatStore } from '../store/chat'
+import { renderMarkdown } from '../utils/markdown'
 
 const store = useChatStore()
 const question = ref('')
 const loading = ref(false)
+const statusText = ref('')
 const history = ref([])
 const scrollbarRef = ref()
+const streamController = ref(null)
+const profileOpen = ref(false)
+const healthStatus = reactive({
+  available: false,
+  message: 'Dify 状态检测中',
+  latencyMs: null
+})
+const profileForm = reactive({
+  province: store.profile.province || '',
+  subjectType: store.profile.subjectType || '',
+  score: store.profile.score ?? null,
+  rank: store.profile.rank ?? null,
+  preferences: store.profile.preferences || ''
+})
 
 const conversations = computed(() => {
   const map = new Map()
@@ -104,6 +157,19 @@ async function refreshHistory() {
   history.value = await getHistory({ userId: store.userId })
 }
 
+async function checkHealth() {
+  try {
+    const data = await getDifyHealth()
+    healthStatus.available = data.available
+    healthStatus.message = data.message || (data.available ? 'Dify 正常' : 'Dify 异常')
+    healthStatus.latencyMs = data.latencyMs
+  } catch (error) {
+    healthStatus.available = false
+    healthStatus.message = 'Dify 状态检测失败'
+    healthStatus.latencyMs = null
+  }
+}
+
 async function send() {
   const content = question.value.trim()
   if (!content || loading.value) {
@@ -111,30 +177,23 @@ async function send() {
     return
   }
   loading.value = true
+  statusText.value = '正在连接知识库'
+  streamController.value = new AbortController()
   const messageIndex = store.messages.length
   store.messages.push({
     localId: Date.now(),
     question: content,
     answer: '',
+    references: [],
+    statusText: '正在连接知识库',
     conversationId: store.conversationId
   })
   question.value = ''
   await scrollToBottom()
 
-  const appendAnswer = chunk => {
+  const updateMessage = updater => {
     const message = store.messages[messageIndex]
-    if (message) {
-      message.answer = `${message.answer || ''}${chunk}`
-    }
-  }
-
-  const updateCurrentMessage = data => {
-    const message = store.messages[messageIndex]
-    if (message) {
-      message.id = data.messageId
-      message.conversationId = data.conversationId
-      message.references = data.references || []
-    }
+    if (message) updater(message)
   }
 
   const currentAnswer = () => store.messages[messageIndex]?.answer || ''
@@ -144,34 +203,68 @@ async function send() {
     await streamChat({
       userId: store.userId,
       question: content,
-      conversationId: store.conversationId
+      conversationId: store.conversationId,
+      ...store.profile
     }, {
+      signal: streamController.value.signal,
+      firstTokenTimeoutMs: 12000,
+      totalTimeoutMs: 70000,
+      onStatus: text => {
+        statusText.value = text
+        updateMessage(message => { message.statusText = text })
+      },
+      onTimeout: () => {
+        statusText.value = '回答超时，已停止本次请求'
+      },
       onMessage: chunk => {
-        appendAnswer(chunk)
+        statusText.value = '正在生成回答'
+        updateMessage(message => {
+          message.answer = `${message.answer || ''}${chunk}`
+          message.statusText = ''
+        })
         scrollToBottom()
       },
       onEnd: data => {
         streamEnded = true
         loading.value = false
+        statusText.value = ''
         store.setConversationId(data.conversationId)
-        updateCurrentMessage(data)
+        updateMessage(message => {
+          message.id = data.messageId
+          message.conversationId = data.conversationId
+          message.references = data.references || []
+          message.statusText = ''
+        })
       },
       onError: data => {
+        statusText.value = ''
         ElMessage.error(data.message || 'AI 服务暂时不可用，请稍后重试。')
       }
     })
     if (!streamEnded && !currentAnswer()) {
-      appendAnswer('AI 服务暂时不可用，请稍后重试。')
+      updateMessage(message => {
+        message.answer = 'AI 服务暂时不可用，请稍后重试。'
+        message.statusText = ''
+      })
     }
     await refreshHistory()
     await scrollToBottom()
   } catch (error) {
     if (!currentAnswer()) {
-      appendAnswer(error.message || 'AI 服务暂时不可用，请稍后重试。')
+      updateMessage(message => {
+        message.answer = error.message || 'AI 服务暂时不可用，请稍后重试。'
+        message.statusText = ''
+      })
     }
   } finally {
     loading.value = false
+    statusText.value = ''
+    streamController.value = null
   }
+}
+
+function cancelStream() {
+  streamController.value?.abort()
 }
 
 async function loadConversation(conversationId) {
@@ -183,6 +276,17 @@ async function loadConversation(conversationId) {
 
 function newChat() {
   store.clearConversation()
+}
+
+function saveProfile() {
+  store.setProfile({
+    province: profileForm.province,
+    subjectType: profileForm.subjectType,
+    score: profileForm.score,
+    rank: profileForm.rank,
+    preferences: profileForm.preferences
+  })
+  ElMessage.success('考生画像已保存')
 }
 
 async function scrollToBottom() {
@@ -201,7 +305,7 @@ function formatScore(value) {
 }
 
 onMounted(async () => {
-  await refreshHistory()
+  await Promise.all([refreshHistory(), checkHealth()])
   if (store.conversationId) {
     await loadConversation(store.conversationId)
   }
@@ -223,7 +327,8 @@ onMounted(async () => {
   border-radius: 8px;
 }
 
-.history-head {
+.history-head,
+.chat-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -259,6 +364,39 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   min-width: 0;
+}
+
+.health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #475569;
+  font-size: 13px;
+}
+
+.health-pill .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.health-pill.up .dot {
+  background: #16a34a;
+}
+
+.health-pill.down .dot {
+  background: #dc2626;
+}
+
+.profile-panel {
+  display: grid;
+  grid-template-columns: 150px 150px 130px 150px minmax(180px, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 14px;
+  border-bottom: 1px solid #edf0f5;
+  background: #f8fafc;
 }
 
 .message-area {
@@ -307,14 +445,80 @@ onMounted(async () => {
   border: 1px solid #e5e7eb;
 }
 
+.pre-line {
+  white-space: pre-wrap;
+  line-height: 1.7;
+}
+
+.markdown-body :deep(p) {
+  margin: 0 0 8px;
+  line-height: 1.7;
+}
+
+.markdown-body :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.markdown-body :deep(ul) {
+  margin: 6px 0 8px;
+  padding-left: 20px;
+}
+
+.markdown-body :deep(code) {
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #e2e8f0;
+  font-size: 12px;
+}
+
+.markdown-body :deep(.md-heading) {
+  color: #111827;
+  font-weight: 700;
+}
+
+.thinking {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #64748b;
+}
+
+.typing-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #94a3b8;
+  animation: pulse 1.2s infinite ease-in-out;
+}
+
+.typing-dot:nth-child(3) {
+  animation-delay: 0.15s;
+}
+
+.typing-dot:nth-child(4) {
+  animation-delay: 0.3s;
+}
+
+@keyframes pulse {
+  0%,
+  80%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
 .reference-list {
   margin-top: 12px;
-  padding-top: 10px;
   border-top: 1px solid #dbe3ef;
 }
 
-.reference-title {
-  margin-bottom: 8px;
+.reference-list :deep(.el-collapse-item__header) {
+  background: transparent;
   color: #475569;
   font-size: 13px;
   font-weight: 700;
@@ -384,6 +588,13 @@ onMounted(async () => {
   overflow: hidden;
 }
 
+.stream-status {
+  padding: 8px 14px;
+  color: #64748b;
+  font-size: 13px;
+  border-top: 1px solid #edf0f5;
+}
+
 .input-area {
   padding: 14px;
   border-top: 1px solid #edf0f5;
@@ -394,5 +605,20 @@ onMounted(async () => {
   justify-content: flex-end;
   gap: 10px;
   margin-top: 10px;
+}
+
+@media (max-width: 900px) {
+  .chat-layout {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+
+  .profile-panel {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .bubble {
+    max-width: 92%;
+  }
 }
 </style>
