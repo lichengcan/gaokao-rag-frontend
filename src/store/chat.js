@@ -1,8 +1,12 @@
 import { defineStore } from 'pinia'
+import { getCurrentUser, saveCurrentUser } from '../api/user'
+
+const currentUser = getCurrentUser()
 
 export const useChatStore = defineStore('chat', {
   state: () => ({
-    userId: 'test-user-001',
+    userId: currentUser.userId,
+    role: currentUser.role,
     conversationId: localStorage.getItem('conversationId') || '',
     profile: JSON.parse(localStorage.getItem('gaokaoProfile') || '{}'),
     messages: []
@@ -20,6 +24,12 @@ export const useChatStore = defineStore('chat', {
     setProfile(profile) {
       this.profile = { ...profile }
       localStorage.setItem('gaokaoProfile', JSON.stringify(this.profile))
+    },
+    setUser(user) {
+      this.userId = user.userId || 'test-user-001'
+      this.role = user.role || 'user'
+      saveCurrentUser({ userId: this.userId, role: this.role })
+      this.clearConversation()
     }
   }
 })

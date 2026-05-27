@@ -1,14 +1,21 @@
 <template>
   <div class="page-panel">
     <div class="toolbar">
-      <span class="muted">本页面只维护资料说明，真实知识库和检索能力由 Dify 管理。</span>
+      <span class="muted">本页维护资料说明和版本信息，真实知识库检索能力仍由 Dify 管理。</span>
       <el-button type="primary" @click="openDialog()">新增资料</el-button>
     </div>
 
     <el-table :data="docs" border stripe>
       <el-table-column prop="docName" label="资料名称" min-width="180" />
       <el-table-column prop="docType" label="资料类型" width="130" />
+      <el-table-column prop="province" label="省份" width="90" />
       <el-table-column prop="docYear" label="年份" width="90" />
+      <el-table-column prop="versionNo" label="版本" width="110" />
+      <el-table-column prop="effectiveDate" label="生效日期" width="120" />
+      <el-table-column prop="owner" label="维护人" width="110" />
+      <el-table-column prop="lastSyncedAt" label="同步时间" width="170">
+        <template #default="{ row }">{{ formatTime(row.lastSyncedAt) }}</template>
+      </el-table-column>
       <el-table-column prop="source" label="来源" min-width="150" />
       <el-table-column prop="description" label="说明" min-width="260" show-overflow-tooltip />
       <el-table-column label="操作" width="150" fixed="right">
@@ -23,7 +30,7 @@
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑资料' : '新增资料'" width="560px">
+    <el-dialog v-model="dialogVisible" :title="form.id ? '编辑资料' : '新增资料'" width="680px">
       <el-form :model="form" label-width="90px">
         <el-form-item label="资料名称" required>
           <el-input v-model="form.docName" />
@@ -33,9 +40,45 @@
             <el-option v-for="item in docTypes" :key="item" :label="item" :value="item" />
           </el-select>
         </el-form-item>
-        <el-form-item label="年份">
-          <el-input v-model="form.docYear" />
-        </el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="8">
+            <el-form-item label="省份">
+              <el-input v-model="form.province" placeholder="全国/广东" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="年份">
+              <el-input v-model="form.docYear" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="版本">
+              <el-input v-model="form.versionNo" placeholder="v1.0" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="12">
+          <el-col :span="8">
+            <el-form-item label="生效日期">
+              <el-date-picker v-model="form.effectiveDate" value-format="YYYY-MM-DD" type="date" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="维护人">
+              <el-input v-model="form.owner" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="同步时间">
+              <el-date-picker
+                v-model="form.lastSyncedAt"
+                value-format="YYYY-MM-DDTHH:mm:ss"
+                type="datetime"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
         <el-form-item label="来源">
           <el-input v-model="form.source" />
         </el-form-item>
@@ -59,28 +102,27 @@ import { createKnowledge, deleteKnowledge, listKnowledge, updateKnowledge } from
 const docs = ref([])
 const dialogVisible = ref(false)
 const docTypes = ['高考政策', '志愿填报', '院校信息', '专业信息', '常见问题']
-const form = reactive({
+const emptyForm = {
   id: null,
   docName: '',
   docType: '高考政策',
   docYear: '2026',
+  province: '全国',
+  versionNo: 'v1.0',
+  effectiveDate: '',
+  owner: '',
+  lastSyncedAt: '',
   source: '',
   description: ''
-})
+}
+const form = reactive({ ...emptyForm })
 
 async function loadData() {
   docs.value = await listKnowledge()
 }
 
 function openDialog(row) {
-  Object.assign(form, row || {
-    id: null,
-    docName: '',
-    docType: '高考政策',
-    docYear: '2026',
-    source: '',
-    description: ''
-  })
+  Object.assign(form, row || emptyForm)
   dialogVisible.value = true
 }
 
@@ -99,6 +141,10 @@ async function remove(id) {
   await deleteKnowledge(id)
   ElMessage.success('已删除')
   await loadData()
+}
+
+function formatTime(value) {
+  return value ? value.replace('T', ' ').slice(0, 16) : ''
 }
 
 onMounted(loadData)

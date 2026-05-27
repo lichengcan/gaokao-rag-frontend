@@ -132,3 +132,7 @@ export function getConversation(conversationId) {
 export function deleteMessage(id) {
   return request.delete(`/api/chat/message/${id}`)
 }
+
+export function submitFeedback(id, data) {
+  return request.put(`/api/chat/message/${id}/feedback`, data)
+}

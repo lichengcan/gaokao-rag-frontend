@@ -89,6 +89,22 @@
                 </div>
               </el-collapse-item>
             </el-collapse>
+            <div v-if="message.id && message.answer" class="feedback-actions">
+              <el-button
+                size="small"
+                :type="message.feedbackStatus === 1 ? 'success' : 'default'"
+                @click="sendFeedback(message, 1)"
+              >
+                有帮助
+              </el-button>
+              <el-button
+                size="small"
+                :type="message.feedbackStatus === -1 ? 'danger' : 'default'"
+                @click="openFeedbackDialog(message)"
+              >
+                不准确
+              </el-button>
+            </div>
           </div>
         </div>
       </el-scrollbar>
@@ -111,13 +127,26 @@
         </div>
       </div>
     </section>
+
+    <el-dialog v-model="feedbackVisible" title="反馈问题" width="480px">
+      <el-input
+        v-model="feedbackComment"
+        type="textarea"
+        :rows="4"
+        placeholder="可以补充说明：哪里不准确、缺少哪些依据、希望如何改进"
+      />
+      <template #footer>
+        <el-button @click="feedbackVisible = false">取消</el-button>
+        <el-button type="danger" @click="confirmNegativeFeedback">提交反馈</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getConversation, getHistory, streamChat } from '../api/chat'
+import { getConversation, getHistory, streamChat, submitFeedback } from '../api/chat'
 import { getDifyHealth } from '../api/health'
 import { useChatStore } from '../store/chat'
 import { renderMarkdown } from '../utils/markdown'
@@ -130,6 +159,9 @@ const history = ref([])
 const scrollbarRef = ref()
 const streamController = ref(null)
 const profileOpen = ref(false)
+const feedbackVisible = ref(false)
+const feedbackTarget = ref(null)
+const feedbackComment = ref('')
 const healthStatus = reactive({
   available: false,
   message: 'Dify 状态检测中',
@@ -272,6 +304,28 @@ async function loadConversation(conversationId) {
   store.setConversationId(conversationId)
   store.messages = data
   await scrollToBottom()
+}
+
+async function sendFeedback(message, status, comment = '') {
+  await submitFeedback(message.id, {
+    feedbackStatus: status,
+    feedbackComment: comment
+  })
+  message.feedbackStatus = status
+  message.feedbackComment = comment
+  ElMessage.success(status === 1 ? '感谢反馈' : '反馈已记录')
+}
+
+function openFeedbackDialog(message) {
+  feedbackTarget.value = message
+  feedbackComment.value = message.feedbackComment || ''
+  feedbackVisible.value = true
+}
+
+async function confirmNegativeFeedback() {
+  if (!feedbackTarget.value) return
+  await sendFeedback(feedbackTarget.value, -1, feedbackComment.value)
+  feedbackVisible.value = false
 }
 
 function newChat() {
@@ -586,6 +640,14 @@ onMounted(async () => {
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.feedback-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #dbe3ef;
 }
 
 .stream-status {

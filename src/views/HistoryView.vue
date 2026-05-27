@@ -28,13 +28,14 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { deleteMessage, getHistory } from '../api/chat'
+import { useChatStore } from '../store/chat'
 
-const userId = 'test-user-001'
+const store = useChatStore()
 const keyword = ref('')
 const records = ref([])
 
 async function loadData() {
-  records.value = await getHistory({ userId, keyword: keyword.value })
+  records.value = await getHistory({ userId: store.userId, keyword: keyword.value })
 }
 
 async function remove(id) {

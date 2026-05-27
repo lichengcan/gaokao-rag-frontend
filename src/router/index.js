@@ -3,6 +3,7 @@ import ChatView from '../views/ChatView.vue'
 import HistoryView from '../views/HistoryView.vue'
 import KnowledgeView from '../views/KnowledgeView.vue'
 import AdminView from '../views/AdminView.vue'
+import { getCurrentUser } from '../api/user'
 
 const routes = [
   { path: '/', redirect: '/chat' },
@@ -12,7 +13,16 @@ const routes = [
   { path: '/admin', component: AdminView }
 ]
 
-export default createRouter({
+const router = createRouter({
   history: createWebHistory(),
   routes
 })
+
+router.beforeEach(to => {
+  const user = getCurrentUser()
+  if ((to.path === '/admin' || to.path === '/knowledge') && user.role !== 'admin') {
+    return '/chat'
+  }
+})
+
+export default router
